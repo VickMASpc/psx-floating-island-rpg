@@ -1,0 +1,215 @@
+@import "tailwindcss";
+@import "@fontsource/vt323/index.css";
+@import "@fontsource/press-start-2p/index.css";
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: #000;
+  overflow: hidden;
+}
+body {
+  font-family: "VT323", ui-monospace, monospace;
+  font-size: 22px;
+  color: #fff;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+.font-px {
+  font-family: "Press Start 2P", "VT323", monospace;
+}
+
+/* ---- Classic 32-bit RPG window ---- */
+.psx-win {
+  background: linear-gradient(180deg, #3a4fd0 0%, #1a2290 45%, #0b1150 100%);
+  border: 2px solid #dfe6ff;
+  border-radius: 7px;
+  box-shadow: 0 0 0 2px #04062a, inset 0 0 0 2px #04062a, 5px 5px 0 rgba(0, 0, 0, 0.45);
+  text-shadow: 2px 2px 0 #000;
+  color: #fff;
+}
+.psx-win-dark {
+  background: linear-gradient(180deg, rgba(20, 24, 70, 0.92) 0%, rgba(6, 8, 36, 0.92) 100%);
+  border: 2px solid #aab4ee;
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px #04062a, 4px 4px 0 rgba(0, 0, 0, 0.4);
+  text-shadow: 2px 2px 0 #000;
+}
+.psx-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 2px 12px 2px 26px;
+  position: relative;
+  cursor: pointer;
+  color: #e8eeff;
+}
+.psx-btn:hover,
+.psx-btn.sel {
+  color: #fff;
+  background: linear-gradient(90deg, rgba(160, 190, 255, 0.35), rgba(160, 190, 255, 0));
+}
+.psx-btn:hover::before,
+.psx-btn.sel::before {
+  content: "▶";
+  position: absolute;
+  left: 6px;
+  color: #ffe45a;
+  animation: blink 0.8s steps(2) infinite;
+}
+.psx-btn.disabled {
+  color: #7c86bb;
+  cursor: not-allowed;
+}
+.bar-track {
+  background: #05072a;
+  border: 1px solid #aab4ee;
+  height: 11px;
+  position: relative;
+}
+.bar-fill {
+  height: 100%;
+  transition: width 0.12s linear;
+}
+.hp-fill {
+  background: linear-gradient(180deg, #8dff8d 0%, #2fd04a 50%, #158a2a 100%);
+}
+.hp-low {
+  background: linear-gradient(180deg, #ffb0a0 0%, #ff4a3a 50%, #a01a10 100%);
+}
+.sp-fill {
+  background: linear-gradient(180deg, #fff3a0 0%, #ffc83a 55%, #b07a10 100%);
+}
+.st-fill {
+  background: linear-gradient(180deg, #a0f0ff 0%, #3ab8e8 55%, #1a6a9a 100%);
+}
+.xp-fill {
+  background: linear-gradient(180deg, #e0b0ff 0%, #a05aff 55%, #5a2aa0 100%);
+}
+.boss-fill {
+  background: linear-gradient(180deg, #ffa0e8 0%, #e03a9a 50%, #7a1050 100%);
+}
+
+@keyframes blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes floatUp {
+  from {
+    opacity: 1;
+    transform: translate(-50%, -50%) translateY(0) scale(1.35);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) translateY(-56px) scale(1);
+  }
+}
+.dmg-float {
+  position: absolute;
+  font-family: "VT323", monospace;
+  font-size: 26px;
+  font-weight: bold;
+  text-shadow: 2px 2px 0 #000, -1px -1px 0 #000;
+  animation: floatUp 0.9s ease-out forwards;
+  white-space: nowrap;
+}
+@keyframes bannerIn {
+  0% {
+    opacity: 0;
+    letter-spacing: 0.6em;
+    transform: translateY(6px);
+  }
+  15% {
+    opacity: 1;
+    letter-spacing: 0.22em;
+    transform: translateY(0);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.banner-anim {
+  animation: bannerIn 3.8s ease-out forwards;
+}
+@keyframes toastIn {
+  from {
+    transform: translateX(40px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+.toast-anim {
+  animation: toastIn 0.25s ease-out;
+}
+@keyframes hurtFlash {
+  0% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.hurt-flash {
+  background: radial-gradient(ellipse at center, rgba(255, 0, 0, 0) 40%, rgba(220, 20, 20, 0.75) 100%);
+  animation: hurtFlash 0.55s ease-out forwards;
+}
+@keyframes spinY {
+  from {
+    transform: rotateY(0deg);
+  }
+  to {
+    transform: rotateY(360deg);
+  }
+}
+@keyframes titleGlow {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 6px rgba(255, 220, 120, 0.5));
+  }
+  50% {
+    filter: drop-shadow(0 0 18px rgba(255, 230, 150, 0.95));
+  }
+}
+.logo-grad {
+  background: linear-gradient(180deg, #ffffff 0%, #ffe9a0 35%, #e8a02a 60%, #8a4a10 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 2px #2a1204;
+  animation: titleGlow 3s ease-in-out infinite;
+}
+.scanlines {
+  background: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0) 0px, rgba(0, 0, 0, 0) 2px, rgba(0, 0, 0, 0.12) 3px);
+  mix-blend-mode: multiply;
+}
+.vignette {
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.45) 100%);
+}
+input[type="range"] {
+  accent-color: #ffe45a;
+  width: 190px;
+}
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: #8a98ee;
+  border: 1px solid #04062a;
+}
+::-webkit-scrollbar-track {
+  background: #05072a;
+}
