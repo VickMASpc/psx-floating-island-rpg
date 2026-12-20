@@ -10,7 +10,7 @@ import { AudioEngine, Mood } from "./audio";
 import { applyEnv, applyCaveEnv, applyTitleEnv, clampHour, envState } from "./env";
 import { clamp, lerp, mulberry32, smoothstep, TAU } from "./noise";
 import { Enemy, NPC, GameAPI, Zone } from "./actors";
-import { ENEMIES, ITEMS, QUESTS, NPCS, WORLD_SPAWNS, talk, Ctx, DialogueNode, ShopEntry, QState } from "./content";
+import { ENEMIES, ITEMS, QUESTS, NPCS, WORLD_SPAWNS, talk, Ctx, DialogueNode, ShopEntry, QState, BLESSINGS, BLESSING_BY_GUARDIAN, GUARDIAN_OF_SHRINE } from "./content";
 import { buildPlayerRig, buildChest, buildCrystal, buildFlame, buildBeam, buildHeart, setFlash, Rig } from "./models";
 import { store, Screen, ItemView, QuestView, DialogueView, Settings } from "./store";
 import { renderWorldMap, renderCaveMap } from "./mapgen";
@@ -138,6 +138,7 @@ export class Game implements GameAPI {
   waves: Shockwave[] = [];
   telegraphs: Telegraph[] = [];
   beacons: Record<string, { flame: THREE.Group; beam: THREE.Mesh; lit: boolean; x: number; y: number; z: number }> = {};
+  shrineGuardians: Record<string, Enemy> = {};
   heartObj: THREE.Group | null = null;
   windmill: THREE.Group | null = null;
   lastTarget: Enemy | null = null;
@@ -181,6 +182,9 @@ export class Game implements GameAPI {
     level: 1,
     xp: 0,
     gold: 0,
+    stats: { str: 6, vit: 6, agi: 6, spi: 5 } as { str: number; vit: number; agi: number; spi: number },
+    statPoints: 0,
+    maxSp: 100,
     grounded: true,
     gliding: false,
     swimming: false,
@@ -515,28 +519,66 @@ export class Game implements GameAPI {
       });
     }
 
-    // shrines
-    const shrines: [string, string][] = [
-      ["shrineHaven", "Haven Shrine"],
-      ["whisperShrine", "Whisperwood Shrine"],
-      ["redrockShrine", "Redrock Shrine"],
-      ["elderwoodShrine", "Elderwood Shrine"],
-      ["hollowShrine", "Hollowdeep Shrine"],
-      ["summitShrine", "Summit Shrine"],
-      ["mesaShrine", "Mesa Shrine"],
-      ["drowned", "Drowned Shrine"],
-    ];
-    for (const [id, nm] of shrines) {
-      const m = P.markers[id];
-      if (!m) continue;
-      const px = id === "drowned" ? m.x : m.x,
-        pz = m.z;
-      this.addInteract({ id: "shrine_" + id, kind: "shrine", x: px, y: m.y, z: pz, r: 4.5, zone: "world", prompt: () => `Rest at ${nm}`, use: () => this.rest({ zone: "world", x: px + 2.5, y: m.y, z: pz + 2.5 }, nm) });
+    // rest shrines (safe havens)
+    for (const rs of P.rests) {
+      this.addInteract({ id: rs.id, kind: "shrine", x: rs.x, y: rs.y, z: rs.z, r: 4.5, zone: "world", prompt: () => `Rest at ${rs.name}`, use: () => this.rest({ zone: "world", x: rs.x + 2, y: rs.y, z: rs.z + 2 }, rs.name) });
     }
     // cave shrine
     {
       const s = this.cave.shrine;
       this.addInteract({ id: "shrine_cave", kind: "shrine", x: s.x, y: this.cave.floorAt(s.x, s.z), z: s.z, r: 4.5, zone: "cave", prompt: () => "Rest at Hollowdeep Shrine", use: () => this.rest({ zone: "cave", x: s.x - 3, y: this.cave.floorAt(s.x - 3, s.z), z: s.z - 2 }, "Hollowdeep Shrine") });
+    }
+    // beds in the enterable houses
+    for (const b of P.buildings) {
+      if (!b.bed) continue;
+      const bed = b.bed;
+      this.addInteract({ id: "bed_" + b.id, kind: "bed", x: bed.x, y: bed.y, z: bed.z, r: 2.4, zone: "world", prompt: () => "Sleep until dawn", use: () => this.sleep(bed, b.name) });
+    }
+    // boss shrines — pray at the altar to challenge the guardian
+    for (const sh of P.shrines) {
+      const gid = GUARDIAN_OF_SHRINE[sh.id];
+      const bid = BLESSING_BY_GUARDIAN[gid];
+      const bdef = BLESSINGS[bid];
+      this.addInteract({
+        id: "altar_" + sh.id,
+        kind: "bossShrine",
+        x: sh.altar.x,
+        y: sh.altar.y,
+        z: sh.altar.z,
+        r: 5.2,
+        zone: "world",
+        prompt: () => {
+          const g = this.shrineGuardians[sh.id];
+          if (g && g.alive) return null;
+          if (this.flags[bid]) return `Rest at the ${sh.name} altar`;
+          return `Pray at the ${sh.name} altar`;
+        },
+        use: () => {
+          const g = this.shrineGuardians[sh.id];
+          if (g && g.alive) return;
+          if (this.flags[bid]) {
+            this.rest({ zone: "world", x: sh.altar.x + 3, y: sh.altar.y, z: sh.altar.z + 3 }, sh.name);
+            return;
+          }
+          if (this.fadeTimer > 0) return;
+          this.fadeTimer = 1;
+          this.fade(true);
+          this.audio.sfx("beacon");
+          this.shake(0.5);
+          setTimeout(() => {
+            const e = this.spawnEnemy(gid, sh.x + 3, sh.z + 9, "world");
+            e.engaged = true;
+            this.shrineGuardians[sh.id] = e;
+            this.boss = e;
+            this.banner(e.def.name, `Guardian of the ${sh.name}`);
+            this.toast(`${bdef.name} awaits the victor`, "quest");
+            this.audio.sfx("roar");
+            this.shake(0.7);
+            this.fade(false);
+            this.fadeTimer = 0.2;
+          }, 600);
+        },
+      });
     }
     // signposts
     const signText: Record<string, string> = {
@@ -991,22 +1033,60 @@ export class Game implements GameAPI {
 
   // ------------------------------------------------------------------ stats / items
   atk() {
-    return (ITEMS[this.pl.weapon]?.atk ?? 8) + this.pl.level * 1.8;
+    const p = this.pl;
+    let v = (ITEMS[p.weapon]?.atk ?? 8) + p.stats.str * 1.2 + p.level * 0.8;
+    if (this.flags.b_ember) v *= 1.12;
+    return v;
   }
   defense() {
-    return 2 + this.pl.level * 1.1 + (ITEMS[this.pl.armor]?.def ?? 0);
+    const p = this.pl;
+    let v = (ITEMS[p.armor]?.def ?? 0) + p.stats.vit * 1.0 + p.level * 0.5;
+    if (this.flags.b_stone) v *= 1.15;
+    return v;
+  }
+  critChance() {
+    const p = this.pl;
+    let c = 0.08 + (p.stats.agi - 5) * 0.008 + (ITEMS[p.weapon]?.crit ?? 0) + (ITEMS[p.armor]?.crit ?? 0);
+    if (this.flags.b_stars) c += 0.12;
+    return clamp(c, 0.02, 0.65);
+  }
+  critPower() {
+    let v = 1.75 + (this.pl.stats.str - 5) * 0.008;
+    if (this.flags.b_stars) v += 0.25;
+    return v;
+  }
+  speedMul() {
+    const p = this.pl;
+    let v = 1 + (p.stats.agi - 5) * 0.006 + (ITEMS[p.weapon]?.spd ?? 0) + (ITEMS[p.armor]?.spd ?? 0);
+    if (this.flags.b_gale) v += 0.06;
+    return clamp(v, 0.85, 1.35);
   }
   xpNext(l = this.pl.level) {
-    return Math.floor(28 * Math.pow(l, 1.35));
+    return Math.floor(28 * Math.pow(l, 1.32));
   }
   recalcStats(full = false) {
     const p = this.pl;
-    p.maxHp = 100 + 14 * (p.level - 1);
-    p.maxStamina = 100 + 3 * (p.level - 1);
+    const w = ITEMS[p.weapon],
+      a = ITEMS[p.armor];
+    p.maxHp = Math.round(100 + p.level * 5 + p.stats.vit * 8 + (w?.hp ?? 0) + (a?.hp ?? 0) + (this.flags.b_thorns ? 45 : 0) + (this.flags.b_stone ? 25 : 0));
+    p.maxStamina = Math.round(100 + p.stats.agi * 2.5 + (this.flags.b_gale ? 30 : 0));
+    p.maxSp = Math.round(100 + p.stats.spi * 5 + (this.flags.b_tide ? 40 : 0));
     if (full) {
       p.hp = p.maxHp;
       p.stamina = p.maxStamina;
     }
+    p.hp = Math.min(p.hp, p.maxHp);
+    p.sp = Math.min(p.sp, p.maxSp);
+  }
+  allocateStat(k: "str" | "vit" | "agi" | "spi") {
+    const p = this.pl;
+    if (p.statPoints <= 0) return;
+    p.statPoints--;
+    p.stats[k]++;
+    this.recalcStats();
+    this.audio.sfx("ui");
+    this.toast(`${k.toUpperCase()} +1`, "level");
+    this.syncHUD(true);
   }
   giveItem(id: string, n = 1) {
     this.inv[id] = (this.inv[id] ?? 0) + n;
@@ -1029,7 +1109,7 @@ export class Game implements GameAPI {
     } else if (it.kind === "consumable") {
       if (it.heal && p.hp >= p.maxHp && !it.sp) return this.toast("HP is already full", "info");
       if (it.heal) p.hp = Math.min(p.maxHp, p.hp + it.heal);
-      if (it.sp) p.sp = Math.min(100, p.sp + it.sp);
+      if (it.sp) p.sp = Math.min(p.maxSp, p.sp + it.sp);
       this.inv[id]--;
       if (this.inv[id] <= 0) delete this.inv[id];
       this.audio.sfx("potion");
@@ -1047,13 +1127,15 @@ export class Game implements GameAPI {
   addXp(n: number) {
     const p = this.pl;
     p.xp += n;
-    while (p.level < 25 && p.xp >= this.xpNext()) {
+    while (p.level < 30 && p.xp >= this.xpNext()) {
       p.xp -= this.xpNext();
       p.level++;
+      p.statPoints += 3;
       this.recalcStats(true);
       this.audio.sfx("levelup");
       this.toast(`LEVEL UP! Level ${p.level}`, "level");
-      this.banner("Level Up!", `Level ${p.level}`);
+      this.toast("3 attribute points to spend (TAB → Character)", "level");
+      this.banner("Level Up!", `Level ${p.level} · 3 attribute points`);
       this.particles.burst(p.pos.x, p.pos.y + 1, p.pos.z, 60, 9, 1.4, 0.4, 1, 0.95, 0.5, -3);
     }
   }
@@ -1315,6 +1397,8 @@ export class Game implements GameAPI {
       level: p.level,
       xp: p.xp,
       gold: p.gold,
+      stats: p.stats,
+      statPoints: p.statPoints,
       inv: this.inv,
       weapon: p.weapon,
       armor: p.armor,
@@ -1339,6 +1423,8 @@ export class Game implements GameAPI {
     p.level = (d.level as number) ?? 1;
     p.xp = (d.xp as number) ?? 0;
     p.gold = (d.gold as number) ?? 0;
+    p.stats = (d.stats as { str: number; vit: number; agi: number; spi: number }) ?? p.stats;
+    p.statPoints = (d.statPoints as number) ?? 0;
     this.inv = (d.inv as Record<string, number>) ?? { potion: 3 };
     p.weapon = (d.weapon as string) ?? "sword_trav";
     p.armor = (d.armor as string) ?? "";
@@ -1400,6 +1486,26 @@ export class Game implements GameAPI {
     this.syncHUD(true);
   }
 
+  sleep(point: { x: number; y: number; z: number }, name: string) {
+    if (this.combatT > 0) return this.toast("Not while danger is near!", "info");
+    this.fade(true);
+    this.audio.sfx("potion");
+    setTimeout(() => {
+      const p = this.pl;
+      this.hour = 7.5;
+      p.hp = p.maxHp;
+      p.stamina = p.maxStamina;
+      p.sp = p.maxSp;
+      p.respawn = { zone: "world", x: point.x, y: point.y, z: point.z };
+      this.save();
+      this.toast(`You sleep at ${name} until dawn. Progress saved.`, "info");
+      this.audio.sfx("shard");
+      this.particles.burst(p.pos.x, p.pos.y + 1, p.pos.z, 40, 5, 1.2, 0.35, 0.6, 0.85, 1, -2);
+      this.fade(false);
+      this.syncHUD(true);
+    }, 750);
+  }
+
   // ------------------------------------------------------------------ zone changes
   changeZone(to: Zone) {
     if (this.zone === to || this.fadeTimer > 0) return;
@@ -1445,7 +1551,7 @@ export class Game implements GameAPI {
     p.hp -= final;
     p.invuln = 0.65;
     p.hurtT = 0.35;
-    p.sp = Math.min(100, p.sp + 3);
+    p.sp = Math.min(p.maxSp, p.sp + 3 + p.stats.spi * 0.2);
     const dx = p.pos.x - fx,
       dz = p.pos.z - fz;
     const l = Math.hypot(dx, dz) || 1;
@@ -1524,21 +1630,42 @@ export class Game implements GameAPI {
       this.toast(`${d.name} defeated!`, "quest");
       this.banner("Guardian Defeated", d.name);
     }
-    this.pl.sp = Math.min(100, this.pl.sp + 8);
+    this.pl.sp = Math.min(this.pl.maxSp, this.pl.sp + 8);
     if (this.lastTarget === e) this.lastTarget = null;
   }
   bossEngaged(e: Enemy) {
+    const first = this.boss !== e || !e.engaged;
     this.boss = e;
-    this.banner(e.def.name, "Guardian of the Aether Heart");
+    if (first) this.banner(e.def.name, e.def.guardian ? "Shrine Guardian" : "Guardian of the Aether Heart");
   }
   bossDefeated(e: Enemy) {
+    e.engaged = false;
+    this.shake(0.8);
+    if (e.def.guardian) {
+      this.grantBlessing(e);
+      return;
+    }
     this.flags.boss_warden = true;
     this.event("boss_warden");
     this.banner("The Warden Falls", "The Heart awaits");
     this.audio.sfx("heart");
-    e.engaged = false;
-    this.shake(0.8);
     this.toast("The Hollow Warden is defeated!", "quest");
+  }
+  private grantBlessing(e: Enemy) {
+    const bid = BLESSING_BY_GUARDIAN[e.def.id];
+    if (!bid) return;
+    const b = BLESSINGS[bid];
+    this.flags["dead_" + e.def.id] = true;
+    if (this.flags[bid]) return;
+    this.flags[bid] = true;
+    this.audio.sfx("heart");
+    this.shake(0.6);
+    this.banner(b.name, b.desc);
+    this.toast(`Blessing gained: ${b.name}`, "quest");
+    this.recalcStats();
+    this.particles.burst(this.pl.pos.x, this.pl.pos.y + 1.5, this.pl.pos.z, 140, 16, 2.4, 0.5, 0.8, 0.9, 1, -3);
+    this.save();
+    this.syncHUD(true);
   }
   private spawnCoins(x: number, y: number, z: number, total: number, zone: Zone) {
     const n = clamp(Math.round(total / 6), 1, 7);
@@ -1641,6 +1768,7 @@ export class Game implements GameAPI {
       const bl = this.windmill.getObjectByName("blades");
       if (bl) bl.rotation.z += dt * (this.beaconsLit() >= 3 || this.flags.heart ? 0.9 : 0.25);
     }
+    this.updateBuildings();
     this.updateWorldFX(dt);
     this.updateAudio(dt);
     this.updateVisibility(dt);
@@ -1841,8 +1969,8 @@ export class Game implements GameAPI {
 
     // horizontal movement
     p.sprinting = down("ShiftLeft", "ShiftRight") && moving && p.stamina > 4 && p.grounded && !p.swimming && p.attackT <= 0;
-    let speed = p.sprinting ? 11.5 : 6.6;
-    if (p.swimming) speed = 4.2;
+    let speed = (p.sprinting ? 11.5 : 6.6) * this.speedMul();
+    if (p.swimming) speed = 4.2 * this.speedMul();
     else if (wading) speed *= 0.78;
     if (p.attackT > 0 || p.specialT > 0) speed *= 0.3;
     if (p.grounded && !p.swimming) {
@@ -2113,11 +2241,11 @@ export class Game implements GameAPI {
       if (Math.abs(e.pos.y - p.pos.y) > 3 + e.rig.height * 0.5) continue;
       const a = Math.abs(angDiff(p.yaw, Math.atan2(dx, dz)));
       if (a > arc && d > e.def.radius + 0.9) continue;
-      const crit = Math.random() < 0.12;
-      const dmg = this.atk() * mult * (0.88 + Math.random() * 0.24) * (crit ? 1.8 : 1);
+      const crit = Math.random() < this.critChance();
+      const dmg = this.atk() * mult * (0.88 + Math.random() * 0.24) * (crit ? this.critPower() : 1);
       e.hurt(this, dmg, dx, dz, c === 3 ? 12 : 6, crit);
       this.audio.sfx(crit ? "crit" : "hit");
-      p.sp = Math.min(100, p.sp + 6);
+      p.sp = Math.min(p.maxSp, p.sp + 6);
       hit = true;
       this.combatT = 6;
     }
@@ -2268,6 +2396,24 @@ export class Game implements GameAPI {
   }
 
   // ------------------------------------------------------------------ camera
+  /** dollhouse view: hide a house's roof while the player is inside */
+  private updateBuildings() {
+    const p = this.pl.pos;
+    for (const b of this.props.buildings) {
+      const dx = p.x - b.x,
+        dz = p.z - b.z;
+      if (dx * dx + dz * dz > 95 * 95) {
+        if (!b.roof.visible) b.roof.visible = true;
+        continue;
+      }
+      const lx = dx * b.cs - dz * b.sn;
+      const lz = dx * b.sn + dz * b.cs;
+      const inside = Math.abs(lx) < b.w / 2 + 1.4 && Math.abs(lz) < b.d / 2 + 1.4 && p.y > b.y - 2.5 && p.y < b.y + 8;
+      const vis = !inside;
+      if (b.roof.visible !== vis) b.roof.visible = vis;
+    }
+  }
+
   private updateCamera(dt: number) {
     const p = this.pl;
     const cam = this.camera;
@@ -2513,15 +2659,12 @@ export class Game implements GameAPI {
     }
     this.hintT += dt;
     const hints = [
-      [0, "WASD — move · Mouse — look · SHIFT — sprint"],
-      [7, "SPACE — jump · hold SPACE in the air to GLIDE"],
-      [14, "J / Left-click — attack combo · K / Right-click — dodge roll"],
-      [21, "E — interact · R — quick heal · F — whirlwind (SP gauge) · TAB — menu"],
-      [28, "Talk to Elder Mirel in the village. Beacons mark your journey."],
+      [0, "WASD — move · Mouse — look"],
+      [8, "SPACE — jump · hold to glide · E — interact"],
+      [16, "J — attack · K — dodge roll · TAB — menu"],
     ] as const;
     let h: string | null = null;
     for (const [t, s] of hints) if (this.hintT >= t && this.hintT < t + 7) h = s;
-    if (this.hintT > 90 && !this.flags.met_mirel && this.hintT < 100) h = "Elder Mirel's house is at the north side of Haven's plaza.";
     if (store.get().hint !== h) store.set({ hint: h });
   }
 
@@ -2691,6 +2834,18 @@ export class Game implements GameAPI {
       xp: p.xp,
       xpNext: this.xpNext(),
       gold: p.gold,
+      maxSp: p.maxSp,
+      str: p.stats.str,
+      vit: p.stats.vit,
+      agi: p.stats.agi,
+      spi: p.stats.spi,
+      statPoints: p.statPoints,
+      crit: this.critChance(),
+      critDmg: this.critPower(),
+      spdMul: this.speedMul(),
+      blessings: Object.keys(BLESSINGS)
+        .filter((k) => this.flags[k])
+        .map((k) => BLESSINGS[k]),
       hour: this.hour,
       area,
       zone: this.zone,
@@ -2725,6 +2880,8 @@ export class Game implements GameAPI {
       for (const l of this.world.locs) markers.push({ x: l.x, z: l.z, type: l.type, label: l.name });
       for (const k of Object.keys(this.beacons)) markers.push({ x: this.beacons[k].x, z: this.beacons[k].z, type: "beaconlit", label: "Wind Beacon", lit: this.beacons[k].lit });
       for (const is of ISLETS) markers.push({ x: is.x, z: is.z, type: "islet", label: is.name });
+      for (const sh of this.props.shrines) markers.push({ x: sh.x, z: sh.z, type: "boss", label: sh.name });
+      for (const rs of this.props.rests) markers.push({ x: rs.x, z: rs.z, type: "shrine", label: rs.name });
       for (const l of this.world.lakes) if (l.id === "crystal") markers.push({ x: l.x, z: l.z, type: "lake", label: l.name });
     } else {
       markers.push({ x: this.cave.portal.x, z: this.cave.portal.z - 6, type: "gate", label: "Exit" });

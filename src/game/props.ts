@@ -1,144 +1,31 @@
 import * as THREE from "three";
-import { World, LOCS, ISLETS, Loc } from "./world";
+import { World, LOCS, ISLETS, Loc, CAUSEWAYS } from "./world";
 import { GeoBuilder, RGB, hex, mat, boxGeo, cylGeo, coneGeo, blobGeo, mixc, mulc } from "./geo";
 import { mulberry32, smoothstep, clamp, TAU } from "./noise";
+import { ColliderGrid } from "./collide";
+import {
+  Batcher,
+  Struct,
+  PAL,
+  Batch,
+  Emitter,
+  GlowSpot,
+  BuildCtx,
+  HouseInst,
+  HouseKind,
+  ShrineInst,
+  buildHouse,
+  buildBossShrine,
+  buildRestShrine,
+  buildBridge,
+  f_crate,
+  f_barrel,
+} from "./buildings";
 
-// ------------------------------------------------------------------ colliders
-export interface Collider {
-  x: number;
-  z: number;
-  r: number;
-  hw: number;
-  hd: number;
-  c: number;
-  s: number;
-  box: boolean;
-}
-export class ColliderGrid {
-  cs = 16;
-  map = new Map<number, Collider[]>();
-  private key(i: number, j: number) {
-    return (i + 512) * 2048 + (j + 512);
-  }
-  add(c: Collider) {
-    const ext = c.box ? Math.hypot(c.hw, c.hd) : c.r;
-    const i0 = Math.floor((c.x - ext) / this.cs),
-      i1 = Math.floor((c.x + ext) / this.cs),
-      j0 = Math.floor((c.z - ext) / this.cs),
-      j1 = Math.floor((c.z + ext) / this.cs);
-    for (let j = j0; j <= j1; j++)
-      for (let i = i0; i <= i1; i++) {
-        const k = this.key(i, j);
-        let a = this.map.get(k);
-        if (!a) this.map.set(k, (a = []));
-        a.push(c);
-      }
-  }
-  circle(x: number, z: number, r: number) {
-    this.add({ x, z, r, hw: 0, hd: 0, c: 1, s: 0, box: false });
-  }
-  obb(x: number, z: number, hw: number, hd: number, rot: number) {
-    this.add({ x, z, r: 0, hw, hd, c: Math.cos(rot), s: Math.sin(rot), box: true });
-  }
-  /** push p out of any collider; returns true if moved */
-  resolve(p: { x: number; z: number }, rad: number) {
-    let moved = false;
-    const i = Math.floor(p.x / this.cs),
-      j = Math.floor(p.z / this.cs);
-    for (let dj = -1; dj <= 1; dj++)
-      for (let di = -1; di <= 1; di++) {
-        const a = this.map.get(this.key(i + di, j + dj));
-        if (!a) continue;
-        for (const c of a) {
-          if (!c.box) {
-            const dx = p.x - c.x,
-              dz = p.z - c.z;
-            const min = c.r + rad;
-            const d2 = dx * dx + dz * dz;
-            if (d2 < min * min) {
-              const d = Math.sqrt(d2) || 0.001;
-              p.x = c.x + (dx / d) * min;
-              p.z = c.z + (dz / d) * min;
-              moved = true;
-            }
-          } else {
-            const dx = p.x - c.x,
-              dz = p.z - c.z;
-            const lx = dx * c.c - dz * c.s,
-              lz = dx * c.s + dz * c.c;
-            const cx = clamp(lx, -c.hw, c.hw),
-              cz = clamp(lz, -c.hd, c.hd);
-            let ox = lx - cx,
-              oz = lz - cz;
-            const d2 = ox * ox + oz * oz;
-            if (d2 < rad * rad) {
-              let nx: number, nz: number;
-              if (d2 < 1e-8) {
-                const px = c.hw - Math.abs(lx),
-                  pz = c.hd - Math.abs(lz);
-                if (px < pz) {
-                  nx = Math.sign(lx || 1) * (c.hw + rad);
-                  nz = lz;
-                } else {
-                  nx = lx;
-                  nz = Math.sign(lz || 1) * (c.hd + rad);
-                }
-              } else {
-                const d = Math.sqrt(d2);
-                ox /= d;
-                oz /= d;
-                nx = cx + ox * rad;
-                nz = cz + oz * rad;
-              }
-              p.x = c.x + nx * c.c + nz * c.s;
-              p.z = c.z - nx * c.s + nz * c.c;
-              moved = true;
-            }
-          }
-        }
-      }
-    return moved;
-  }
-}
+export { ColliderGrid } from "./collide";
+export type { Batch, Emitter, GlowSpot, HouseInst, ShrineInst } from "./buildings";
 
-// ------------------------------------------------------------------ batcher
-export interface Batch {
-  mesh: THREE.Mesh;
-  cx: number;
-  cz: number;
-  r: number;
-  kind: string;
-}
-class Batcher {
-  size = 128;
-  chunks = new Map<string, GeoBuilder>();
-  constructor(public mats: Record<string, THREE.Material>) {}
-  builder(mat: string, x: number, z: number) {
-    const k = `${mat}|${Math.floor(x / this.size)}|${Math.floor(z / this.size)}`;
-    let b = this.chunks.get(k);
-    if (!b) this.chunks.set(k, (b = new GeoBuilder()));
-    return b;
-  }
-  add(mat: string, g: THREE.BufferGeometry, m: THREE.Matrix4, tint?: RGB) {
-    this.builder(mat, m.elements[12], m.elements[14]).addGeometry(g, m, tint);
-  }
-  build(group: THREE.Group): Batch[] {
-    const out: Batch[] = [];
-    for (const [k, b] of this.chunks) {
-      if (!b.vertCount) continue;
-      const [mk, ci, cj] = k.split("|");
-      const g = b.build();
-      const mesh = new THREE.Mesh(g, this.mats[mk]);
-      group.add(mesh);
-      const s = g.boundingSphere!;
-      out.push({ mesh, cx: s.center.x, cz: s.center.z, r: s.radius, kind: mk });
-      void ci;
-      void cj;
-    }
-    return out;
-  }
-}
-
+// ------------------------------------------------------------------ scatter helpers
 function addTuft(b: GeoBuilder, x: number, y: number, z: number, size: number, rot: number, c: RGB, wMul = 1) {
   for (let q = 0; q < 2; q++) {
     const a = rot + q * Math.PI * 0.5;
@@ -154,60 +41,6 @@ function addTuft(b: GeoBuilder, x: number, y: number, z: number, size: number, r
   }
 }
 
-// ------------------------------------------------------------------ structure helper (local frame placement)
-class Struct {
-  cs: number;
-  sn: number;
-  constructor(
-    public B: Batcher,
-    public col: ColliderGrid,
-    public x: number,
-    public y: number,
-    public z: number,
-    public rot: number
-  ) {
-    this.cs = Math.cos(rot);
-    this.sn = Math.sin(rot);
-  }
-  wx(lx: number, lz: number) {
-    return this.x + lx * this.cs + lz * this.sn;
-  }
-  wz(lx: number, lz: number) {
-    return this.z - lx * this.sn + lz * this.cs;
-  }
-  box(m: string, lx: number, ly: number, lz: number, w: number, h: number, d: number, c: RGB, rot = 0, vary = 0.05, uvs = 0.25) {
-    const g = boxGeo(w, h, d, c, uvs, vary);
-    this.B.add(m, g, mat(this.wx(lx, lz), this.y + ly + h / 2, this.wz(lx, lz), 0, this.rot + rot, 0));
-    g.dispose();
-  }
-  cyl(m: string, lx: number, ly: number, lz: number, rt: number, rb: number, h: number, seg: number, c: RGB, vary = 0.06) {
-    const g = cylGeo(rt, rb, h, seg, c, vary);
-    this.B.add(m, g, mat(this.wx(lx, lz), this.y + ly, this.wz(lx, lz), 0, this.rot, 0));
-    g.dispose();
-  }
-  cone(m: string, lx: number, ly: number, lz: number, rad: number, h: number, seg: number, c: RGB) {
-    const g = coneGeo(rad, h, seg, c);
-    this.B.add(m, g, mat(this.wx(lx, lz), this.y + ly, this.wz(lx, lz), 0, this.rot, 0));
-    g.dispose();
-  }
-  blob(m: string, lx: number, ly: number, lz: number, rad: number, c: RGB, rnd: () => number, squash = 1, lump = 0.25, detail = 1) {
-    const g = blobGeo(rad, c, rnd, detail, squash, lump);
-    this.B.add(m, g, mat(this.wx(lx, lz), this.y + ly, this.wz(lx, lz), 0, rnd() * 6, 0));
-    g.dispose();
-  }
-  quad(m: string, a: number[], b: number[], c: number[], d: number[], color: RGB, uvs?: number[]) {
-    const tr = (p: number[]) => [this.wx(p[0], p[2]), this.y + p[1], this.wz(p[0], p[2])];
-    const A = tr(a);
-    this.B.builder(m, A[0], A[2]).quad(A, tr(b), tr(c), tr(d), color, uvs);
-  }
-  obb(lx: number, lz: number, w: number, d: number) {
-    this.col.obb(this.wx(lx, lz), this.wz(lx, lz), w / 2, d / 2, this.rot);
-  }
-  circ(lx: number, lz: number, r: number) {
-    this.col.circle(this.wx(lx, lz), this.wz(lx, lz), r);
-  }
-}
-
 // ------------------------------------------------------------------ results
 export interface Marker {
   id: string;
@@ -216,8 +49,9 @@ export interface Marker {
   z: number;
   rot: number;
 }
-export interface Emitter {
-  kind: "fire" | "torch" | "mist" | "glow" | "beacon";
+export interface RestSpot {
+  id: string;
+  name: string;
   x: number;
   y: number;
   z: number;
@@ -230,7 +64,10 @@ export interface PropsResult {
   emitters: Emitter[];
   windmill: THREE.Group | null;
   flames: THREE.Mesh[];
-  glowSpots: { x: number; y: number; z: number; c: number }[];
+  glowSpots: GlowSpot[];
+  buildings: HouseInst[];
+  shrines: ShrineInst[];
+  rests: RestSpot[];
 }
 
 // ------------------------------------------------------------------ main build
@@ -241,9 +78,13 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
   const R = mulberry32(90210);
   const markers: Record<string, Marker> = {};
   const emitters: Emitter[] = [];
-  const glowSpots: PropsResult["glowSpots"] = [];
+  const glowSpots: GlowSpot[] = [];
   const flames: THREE.Mesh[] = [];
+  const buildings: HouseInst[] = [];
+  const shrines: ShrineInst[] = [];
+  const rests: RestSpot[] = [];
   let windmill: THREE.Group | null = null;
+  const ctx: BuildCtx = { B, col: colliders, mats, glow: glowSpots, emitters };
 
   const palette = {
     wood: hex(0x7a5232),
@@ -560,41 +401,6 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
   const loc = (id: string) => LOCS.find((l) => l.id === id)!;
   const stoneMat = "brick";
 
-  const house = (S: Struct, w: number, d: number, wallH: number, style: number, roofC: RGB, r: () => number) => {
-    const wallM = style === 0 ? "plank" : style === 1 ? "prop" : "brick";
-    const wallC = style === 0 ? mixc(palette.wood, hex(0xa07a4a), r()) : style === 1 ? mixc(palette.plaster, hex(0xf2e8d0), r()) : mixc(palette.stone, hex(0xb0aa9a), r());
-    S.box("brick", 0, -1.4, 0, w + 0.5, 1.9, d + 0.5, palette.stoneD, 0, 0.05);
-    S.box(wallM, 0, 0.5, 0, w, wallH, d, wallC, 0, 0.04);
-    if (style === 1) {
-      // timber frame
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) S.box("plank", (sx * w) / 2, 0.5, (sz * d) / 2, 0.35, wallH + 0.1, 0.35, palette.woodD, 0, 0.03);
-      S.box("plank", 0, 0.5 + wallH * 0.55, d / 2 + 0.03, w, 0.28, 0.2, palette.woodD, 0, 0.03);
-      S.box("plank", 0, 0.5 + wallH * 0.55, -d / 2 - 0.03, w, 0.28, 0.2, palette.woodD, 0, 0.03);
-    }
-    // roof
-    const y0 = 0.5 + wallH,
-      o = 0.7,
-      hh = Math.min(w, d) * 0.55 + 0.8;
-    const W = w / 2 + o,
-      D = d / 2 + o;
-    S.quad("roof", [-W, y0, -D], [-W, y0, D], [0, y0 + hh, D], [0, y0 + hh, -D], roofC, [0, 0, 3, 0, 3, 3, 0, 3]);
-    S.quad("roof", [W, y0, D], [W, y0, -D], [0, y0 + hh, -D], [0, y0 + hh, D], mulc(roofC, 0.82), [0, 0, 3, 0, 3, 3, 0, 3]);
-    const hf = (hh * (w / 2)) / (w / 2 + o);
-    S.quad(wallM, [-w / 2, y0, d / 2], [w / 2, y0, d / 2], [0, y0 + hf, d / 2], [0, y0 + hf, d / 2], wallC, [0, 0, 2, 0, 1, 1, 1, 1]);
-    S.quad(wallM, [w / 2, y0, -d / 2], [-w / 2, y0, -d / 2], [0, y0 + hf, -d / 2], [0, y0 + hf, -d / 2], wallC, [0, 0, 2, 0, 1, 1, 1, 1]);
-    // door & windows
-    S.box("plank", 0, 0.5, d / 2 + 0.05, 1.5, 2.3, 0.2, palette.woodD, 0, 0.04);
-    S.box("prop", 0, 0.5, d / 2 + 0.3, 2.4, 0.2, 1.2, palette.stoneD, 0, 0.05);
-    for (const sx of [-1, 1]) {
-      S.box("emit", sx * (w / 2 - 1.5), 1.8, d / 2 + 0.06, 0.9, 0.9, 0.12, palette.glowWin, 0, 0.0);
-      S.box("plank", sx * (w / 2 - 1.5), 1.55, d / 2 + 0.1, 1.2, 0.12, 0.2, palette.woodD, 0, 0);
-      S.box("emit", sx * (w / 2 + 0.03), 1.8, 0, 0.12, 0.9, 0.9, palette.glowWin, 0, 0.0);
-    }
-    // chimney
-    S.box("brick", w / 2 - 1.1, y0 - 0.5, -d / 4, 0.9, hh + 0.9, 0.9, palette.stoneD, 0, 0.05);
-    S.obb(0, 0, w + 0.4, d + 0.4);
-  };
-
   const lantern = (S: Struct, lx: number, lz: number) => {
     S.box("plank", lx, 0, lz, 0.2, 3.2, 0.2, palette.woodD, 0, 0.03);
     S.box("emit", lx, 3.2, lz, 0.5, 0.6, 0.5, hex(0xffc56a), 0, 0);
@@ -626,7 +432,7 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
     const g = coneGeo(2.4 * sc, 3.4 * sc, 5, c, 0.08, R);
     B.add("plank", g, mat(S.wx(lx, lz), S.y, S.wz(lx, lz), 0, S.rot + R() * 6, 0));
     g.dispose();
-    S.circ(lx, lz, 1.6 * sc);
+    S.circ(lx, lz, 2.05 * sc);
   };
   const campfire = (S: Struct, lx: number, lz: number) => {
     for (let i = 0; i < 6; i++) {
@@ -666,41 +472,90 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
     root.blob("brick", 0, 4.6, 0, 0.55, hex(0xb8b4a8), R, 1, 0.1, 0);
     root.box("brick", 0.9, 3.0, 0, 0.22, 2.8, 0.22, hex(0xd8d4c8), 0, 0.02);
     root.circ(0, 0, 4.2);
-    // houses
-    const spots: [number, number, number, number, number, number][] = [
-      // lx, lz, w, d, h, style
-      [0, -30, 11, 8, 4.4, 1], // elder's house
-      [-26, -18, 8, 7, 3.6, 0],
-      [26, -20, 9, 7.5, 3.6, 2], // smithy
-      [-34, 4, 7.5, 6.5, 3.4, 1],
-      [34, 2, 8, 7, 3.6, 0],
-      [-30, 26, 8, 7, 3.4, 0],
-      [-8, 36, 7.5, 7, 3.6, 1],
-      [20, 34, 9, 7.5, 3.6, 0],
-      [44, 24, 7, 6.5, 3.2, 1],
-      [-50, -8, 7, 6, 3.2, 0],
-      [-18, -44, 7, 6.5, 3.2, 0],
-      [18, -46, 7.5, 6.5, 3.4, 1],
+    // houses — big, enterable, with furnished interiors
+    const spots: [number, number, number, number, number, number, HouseKind][] = [
+      // lx, lz, w, d, wallH, style, kind
+      [0, -30, 13, 10, 4.8, 1, "elder"], // Elder's Hall
+      [-26, -18, 9, 7.5, 3.8, 0, "home"],
+      [26, -20, 10, 8, 3.8, 2, "smithy"], // Haven Smithy
+      [-34, 4, 8.5, 7, 3.6, 1, "home"],
+      [34, 2, 10, 8, 4.0, 0, "tavern"], // The Drifting Keg
+      [-30, 26, 8.5, 7, 3.6, 0, "home"],
+      [-8, 36, 8, 7, 3.8, 1, "home"],
+      [20, 34, 9.5, 8, 3.8, 0, "home"],
+      [44, 24, 7.5, 6.5, 3.4, 1, "storage"],
+      [-50, -8, 7.5, 6.5, 3.4, 0, "home"],
+      [-18, -44, 7.5, 7, 3.4, 0, "home"],
+      [18, -46, 8, 7, 3.6, 1, "home"],
     ];
-    const roofs = [palette.roofR, palette.roofB, palette.roofG, palette.thatch];
+    const roofs = [PAL.roofR, PAL.roofB, PAL.roofG, PAL.thatch];
+    const names: Record<string, string> = { elder: "Elder's Hall", smithy: "Haven Smithy", tavern: "The Drifting Keg", home: "Haven Home", storage: "Storehouse", chapel: "Chapel", hall: "Longhall" };
     spots.forEach((s, i) => {
-      const [lx, lz, w, d, h, st] = s;
+      const [lx, lz, w, d, h, st, kind] = s;
       const wx = cx + lx,
         wz = cz + lz;
       const rot = Math.atan2(-lx, -lz);
-      const S = new Struct(B, colliders, wx, ground(wx, wz), wz, rot);
-      house(S, w, d, h, st, i === 0 ? palette.roofR : roofs[i % 4], R);
-      if (i === 0) markers.elderDoor = { id: "elderDoor", x: S.wx(0, d / 2 + 2.2), y: S.y, z: S.wz(0, d / 2 + 2.2), rot };
+      const inst = buildHouse(ctx, {
+        id: "haven_" + i,
+        name: names[kind] ?? "House",
+        x: wx,
+        y: ground(wx, wz),
+        z: wz,
+        rot,
+        w,
+        d,
+        wallH: h,
+        style: st as 0 | 1 | 2,
+        roofC: i === 0 ? PAL.roofR : roofs[i % 4],
+        kind,
+        seed: 700 + i * 37,
+      });
+      buildings.push(inst);
+      if (i === 0) markers.elderDoor = { id: "elderDoor", x: inst.door.x, y: inst.door.y, z: inst.door.z, rot };
       if (i === 2) {
-        markers.smithy = { id: "smithy", x: S.wx(0, d / 2 + 2.6), y: S.y, z: S.wz(0, d / 2 + 2.6), rot };
+        markers.smithy = { id: "smithy", x: inst.door.x, y: inst.door.y, z: inst.door.z, rot };
+        // outdoor forge & stock
+        const S = new Struct(B, colliders, wx, ground(wx, wz), wz, rot);
         S.box("brick", w / 2 + 1.4, 0, 1, 2, 1.1, 2, palette.stoneD);
         S.box("rock", w / 2 + 1.4, 1.1, 1, 0.9, 0.5, 0.6, hex(0x33333a));
         emitters.push({ kind: "fire", x: S.wx(w / 2 + 1.4, 1), y: S.y + 1.2, z: S.wz(w / 2 + 1.4, 1) });
+        glowSpots.push({ x: S.wx(w / 2 + 1.4, 1), y: S.y + 1.8, z: S.wz(w / 2 + 1.4, 1), c: 0xff8a40 });
         S.obb(w / 2 + 1.4, 1, 2, 2);
+        f_crate(S, w / 2 + 3.0, 2.6, 0.9, 0.3);
+        f_barrel(S, w / 2 + 4.1, 2.0);
       }
-      crate(S, w / 2 + 1.0, d / 2 - 0.4, 0.9, 0.3);
-      if (i % 3 === 0) barrel(S, -w / 2 - 0.8, d / 2 - 0.5);
+      if (i === 4) markers.tavern = { id: "tavern", x: inst.door.x, y: inst.door.y, z: inst.door.z, rot };
+      // doorstep clutter
+      const S2 = new Struct(B, colliders, wx, ground(wx, wz), wz, rot);
+      if (i % 3 === 0) f_barrel(S2, -w / 2 - 1.1, d / 2 - 0.5);
+      if (i % 2 === 0) f_crate(S2, w / 2 + 1.1, d / 2 - 0.4, 0.85, 0.3);
     });
+    // chapel — the village's safe shrine
+    {
+      const chx = cx - 14,
+        chz = cz - 26;
+      const rot = Math.atan2(14, 26);
+      const inst = buildHouse(ctx, {
+        id: "haven_chapel",
+        name: "Haven Chapel",
+        x: chx,
+        y: ground(chx, chz),
+        z: chz,
+        rot,
+        w: 9.5,
+        d: 8.5,
+        wallH: 5.2,
+        style: 2,
+        roofC: PAL.roofB,
+        kind: "chapel",
+        seed: 4242,
+      });
+      buildings.push(inst);
+      markers.shrineHaven = { id: "shrineHaven", x: inst.door.x, y: inst.door.y, z: inst.door.z, rot };
+      const S = new Struct(B, colliders, chx, inst.y, chz, rot);
+      markers.chapelAltar = { id: "chapelAltar", x: S.wx(0, -2.6), y: inst.y, z: S.wz(0, -2.6), rot };
+      rests.push({ id: "rest_haven", name: "Haven Chapel", x: S.wx(0, -1.2), y: inst.y, z: S.wz(0, -1.2) });
+    }
     // lanterns around plaza
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * TAU + 0.3;
@@ -768,8 +623,7 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
         const arm = boxGeo(0.35, 8.4, 0.25, palette.woodD, 0.2);
         bladeG.addGeometry(arm, mat(0, 0, 0.1, 0, 0, a));
         const sail = boxGeo(1.9, 6.0, 0.1, hex(0xe8dcc0), 0.2);
-        bladeG.addGeometry(sail, mat(-Math.sin(a) * -1.2 * 0 + Math.cos(a) * 1.1, Math.sin(a) * 0 + Math.sin(a) * 1.1, 0.2, 0, 0, a));
-        // offset sails to one side of arm
+        bladeG.addGeometry(sail, mat(Math.cos(a) * 1.1, Math.sin(a) * 1.1, 0.2, 0, 0, a));
         arm.dispose();
         sail.dispose();
       }
@@ -787,33 +641,37 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
       B.add("prop", g, mat(wx, S.y, wz, 0, R() * 6, 0));
       colliders.circle(wx, wz, 1.3);
     }
-    // outer fence segments toward the road
     glowSpots.push({ x: cx, y: cy + 8, z: cz, c: 0xffd29a });
     markers.havenCenter = { id: "havenCenter", x: cx, y: cy, z: cz, rot: 0 };
-    markers.shrineHaven = { id: "shrineHaven", x: cx - 8, y: ground(cx - 8, cz - 7), z: cz - 7, rot: 0 };
   }
 
-  // save-shrine obelisk builder
-  const obelisk = (x: number, z: number, c: RGB = hex(0x6ad8ff)) => {
+  // ---------- rest shrines (safe havens) & boss shrines
+  const restShrine = (id: string, name: string, x: number, z: number, accent = 0x6ad8ff) => {
     const y = ground(x, z);
-    const S = new Struct(B, colliders, x, y, z, 0);
-    S.cyl("brick", 0, -0.4, 0, 1.9, 2.2, 0.8, 8, palette.stone);
-    S.cyl("brick", 0, 0.3, 0, 1.2, 1.5, 0.6, 8, palette.stoneD);
-    const g = coneGeo(0.7, 3.4, 4, c, 0.02, R);
-    // inverted double pyramid crystal
-    const top = coneGeo(0.7, 2.2, 4, c, 0.02, R);
-    const bot = coneGeo(0.7, 1.4, 4, mulc(c, 0.6), 0.02, R);
-    bot.rotateX(Math.PI);
-    bot.translate(0, 1.4, 0);
-    top.translate(0, 1.4, 0);
-    B.add("emit", top, mat(x, y + 1.6, z, 0, 0, 0));
-    B.add("emit", bot, mat(x, y + 1.6, z, 0, 0, 0));
-    g.dispose();
-    S.circ(0, 0, 1.8);
-    emitters.push({ kind: "glow", x, y: y + 3.2, z });
-    glowSpots.push({ x, y: y + 3.4, z, c: 0x6ad8ff });
+    buildRestShrine(ctx, { id, x, y, z, rot: R() * 0.6, seed: 300 + rests.length * 17, accent });
+    markers[id] = { id, x, y, z, rot: 0 };
+    rests.push({ id, name, x, y, z });
   };
-  obelisk(markers.shrineHaven.x, markers.shrineHaven.z);
+  const bossShrineDefs: [string, string, number, number, number, number][] = [
+    // id, name, x, z, accent, seed
+    ["shrine_thorns", "Shrine of Thorns", loc("shrine_thorns").x, loc("shrine_thorns").z, 0x50e070, 11],
+    ["shrine_embers", "Shrine of Embers", loc("shrine_embers").x, loc("shrine_embers").z, 0xff7a30, 22],
+    ["shrine_gale", "Shrine of Winds", loc("shrine_gale").x, loc("shrine_gale").z, 0x70d8ff, 33],
+    ["shrine_stars", "Shrine of Stars", loc("shrine_stars").x, loc("shrine_stars").z, 0xb0c0ff, 44],
+    ["shrine_stone", "Shrine of Stone", loc("shrine_stone").x, loc("shrine_stone").z, 0xffd060, 55],
+    ["shrine_tides", "Shrine of Tides", loc("drowned").x, loc("drowned").z, 0x50ffd8, 66],
+  ];
+  for (const [id, name, x, z, accent, seed] of bossShrineDefs) {
+    const sh = buildBossShrine(ctx, { id, name, x, y: ground(x, z), z, rot: Math.atan2(-x, -z), r: 17, accent, seed });
+    shrines.push(sh);
+    markers[id] = { id, x: sh.altar.x, y: sh.altar.y, z: sh.altar.z, rot: 0 };
+    if (id === "shrine_tides") markers.drowned = { id: "drowned", x: sh.altar.x + 13, y: ground(sh.altar.x + 13, sh.altar.z + 5), z: sh.altar.z + 5, rot: 0 };
+  }
+  // the bridge over Whisper Brook (the causeway lives in the terrain)
+  for (const cw of CAUSEWAYS) {
+    buildBridge(ctx, { x: cw.x, y: ground(cw.x, cw.z) + 0.35, z: cw.z, rot: cw.rot, len: cw.len, width: cw.width, seed: 500 });
+    markers.bridge = { id: "bridge", x: cw.x, y: ground(cw.x, cw.z), z: cw.z, rot: cw.rot };
+  }
 
   // beacon pedestal (flame is dynamic)
   const beaconPed = (id: string, x: number, z: number, y?: number) => {
@@ -864,10 +722,41 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
   // ---------- OUTPOSTS (Whisperwood & Redrock)
   const outpost = (id: string, roof: RGB, wallStyle: number) => {
     const L0 = loc(id);
+    const h1 = buildHouse(ctx, {
+      id: id + "_h1",
+      name: id === "whisper" ? "Whisperwood Lodge" : "Redrock Quarters",
+      x: L0.x,
+      y: L0.y,
+      z: L0.z,
+      rot: 0.5,
+      w: 9,
+      d: 7.5,
+      wallH: 3.6,
+      style: wallStyle as 0 | 1 | 2,
+      roofC: roof,
+      kind: "home",
+      seed: 610 + (id === "whisper" ? 1 : 2) * 13,
+    });
+    buildings.push(h1);
+    const hx = h1.x + Math.cos(0.5) * -13 + Math.sin(0.5) * 3,
+      hz = h1.z - Math.sin(0.5) * -13 + Math.cos(0.5) * 3;
+    const h2 = buildHouse(ctx, {
+      id: id + "_h2",
+      name: id === "whisper" ? "Ranger's Cabin" : "Foreman's Hut",
+      x: hx,
+      y: ground(hx, hz),
+      z: hz,
+      rot: -0.3,
+      w: 7,
+      d: 6.5,
+      wallH: 3.3,
+      style: wallStyle as 0 | 1 | 2,
+      roofC: roof,
+      kind: "storage",
+      seed: 720 + (id === "whisper" ? 1 : 2) * 17,
+    });
+    buildings.push(h2);
     const S = new Struct(B, colliders, L0.x, L0.y, L0.z, 0.5);
-    house(S, 8, 7, 3.4, wallStyle, roof, R);
-    const S2 = new Struct(B, colliders, S.wx(-13, 3), ground(S.wx(-13, 3), S.wz(-13, 3)), S.wz(-13, 3), -0.3);
-    house(S2, 6.5, 6, 3.2, wallStyle, roof, R);
     // watchtower
     const T = new Struct(B, colliders, S.wx(12, -6), ground(S.wx(12, -6), S.wz(12, -6)), S.wz(12, -6), 0);
     for (const sx of [-1.6, 1.6]) for (const sz of [-1.6, 1.6]) T.box("plank", sx, -1, sz, 0.4, 9, 0.4, palette.woodD);
@@ -880,8 +769,7 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
     barrel(S, 5, -5);
     crate(S, 6, -4, 1);
     markers[id] = { id, x: S.wx(2, 8), y: S.y, z: S.wz(2, 8), rot: 0 };
-    obelisk(S.wx(-4, 10), S.wz(-4, 10));
-    markers[id + "Shrine"] = { id: id + "Shrine", x: S.wx(-4, 10), y: ground(S.wx(-4, 10), S.wz(-4, 10)), z: S.wz(-4, 10), rot: 0 };
+    restShrine("rest_" + id, id === "whisper" ? "Whisperwood Rest" : "Redrock Rest", S.wx(-7, 13), S.wz(-7, 13));
   };
   outpost("whisper", palette.roofG, 0);
   outpost("redrock", hex(0xa8603a), 2);
@@ -944,8 +832,7 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
       S.obb(Math.cos(a) * 19, Math.sin(a) * 19, 6.2, 1.4);
     }
     beaconPed("beacon_elderwood", L0.x, L0.z, L0.y + 0.7);
-    markers.elderwoodShrine = { id: "elderwoodShrine", x: L0.x + 9, y: ground(L0.x + 9, L0.z + 18), z: L0.z + 18, rot: 0 };
-    obelisk(L0.x + 9, L0.z + 18);
+    restShrine("rest_elderwood", "Elderwood Rest", L0.x + 11, L0.z + 19);
   }
 
   // ---------- ELDER TREE
@@ -1043,8 +930,7 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
     }
     markers.hollow = { id: "hollow", x: S.wx(0, 1), y: S.y, z: S.wz(0, 1), rot };
     markers.hollowFront = { id: "hollowFront", x: S.wx(0, 9), y: ground(S.wx(0, 9), S.wz(0, 9)), z: S.wz(0, 9), rot };
-    obelisk(S.wx(-14, 12), S.wz(-14, 12));
-    markers.hollowShrine = { id: "hollowShrine", x: S.wx(-14, 12), y: ground(S.wx(-14, 12), S.wz(-14, 12)), z: S.wz(-14, 12), rot: 0 };
+    restShrine("rest_hollow", "Hollowdeep Rest", S.wx(-15, 13), S.wz(-15, 13), 0x9a7aff);
   }
 
   // ---------- SUMMIT SHRINE + beacon
@@ -1057,8 +943,7 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
       pillar(S, Math.cos(a) * 9, Math.sin(a) * 9, 6.5, 0.8, hex(0xd8d6d0));
     }
     beaconPed("beacon_summit", L0.x, L0.z, L0.y + 0.7);
-    markers.summitShrine = { id: "summitShrine", x: L0.x + 7, y: ground(L0.x + 7, L0.z + 7), z: L0.z + 7, rot: 0 };
-    obelisk(L0.x + 7, L0.z + 7);
+    restShrine("rest_summit", "Summit Rest", L0.x + 9, L0.z + 9, 0xaef0ff);
   }
 
   // ---------- MESA CROWN + beacon
@@ -1072,28 +957,13 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
       S.circ(Math.cos(a) * 11, Math.sin(a) * 11, 1.3);
     }
     beaconPed("beacon_mesa", L0.x, L0.z, L0.y + 0.7);
-    markers.mesaShrine = { id: "mesaShrine", x: L0.x - 8, y: ground(L0.x - 8, L0.z + 6), z: L0.z + 6, rot: 0 };
-    obelisk(L0.x - 8, L0.z + 6);
+    restShrine("rest_mesa", "Mesa Rest", L0.x - 10, L0.z + 8, 0xffc060);
   }
 
-  // ---------- DROWNED SHRINE
+  // ---------- LAKESIDE REST (the drowned shrine itself is now the Shrine of Tides boss arena)
   {
-    const L0 = loc("drowned");
-    const S = new Struct(B, colliders, L0.x, L0.y, L0.z, 0);
-    S.cyl("brick", 0, -2, 0, 11, 12, 2.6, 12, hex(0x6a7a68));
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * TAU;
-      S.box("brick", Math.cos(a) * 9, -0.3, Math.sin(a) * 9, 1.6, 5 + (i % 3) * 1.5, 1.6, mixc(palette.stone, palette.moss, 0.5), a, 0.1);
-      S.box("emit", Math.cos(a) * 9, 3.5 + (i % 3), Math.sin(a) * 9, 0.4, 0.4, 0.1, hex(0x5affc0), 0, 0);
-      S.circ(Math.cos(a) * 9, Math.sin(a) * 9, 1.1);
-    }
-    S.box("brick", 0, 0, 0, 3, 1.2, 3, hex(0x8a9a88));
-    S.box("emit", 0, 1.2, 0, 0.9, 2.2, 0.9, hex(0x5affc0), 0, 0);
-    emitters.push({ kind: "glow", x: L0.x, y: L0.y + 3, z: L0.z });
-    glowSpots.push({ x: L0.x, y: L0.y + 3, z: L0.z, c: 0x5affc0 });
-    S.circ(0, 0, 2.2);
-    markers.drowned = { id: "drowned", x: L0.x + 14, y: ground(L0.x + 14, L0.z + 4), z: L0.z + 4, rot: 0 };
-    obelisk(L0.x + 14, L0.z + 4);
+    const L0 = loc("lakeside");
+    restShrine("rest_lakeside", "Lakeside Rest", L0.x - 12, L0.z - 10, 0x70d0ff);
   }
 
   // ---------- road signposts
@@ -1176,7 +1046,7 @@ export function buildProps(world: World, mats: Record<string, THREE.Material>): 
 
   const batches = B.build(group);
   void treeCount;
-  return { group, batches, colliders, markers, emitters, windmill, flames, glowSpots };
+  return { group, batches, colliders, markers, emitters, windmill, flames, glowSpots, buildings, shrines, rests };
 }
 
 export type { Loc };

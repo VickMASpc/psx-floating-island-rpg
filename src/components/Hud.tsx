@@ -267,7 +267,10 @@ export function Hud() {
       {/* status */}
       <div className="absolute left-3 top-3 psx-win px-3 py-2 w-[300px]">
         <div className="flex items-baseline justify-between leading-none mb-1">
-          <span className="font-px text-[11px] text-[#ffe45a]">LV {s.level}</span>
+          <span className="font-px text-[11px] text-[#ffe45a]">
+            LV {s.level}
+            {s.statPoints > 0 && <span className="text-[#9dffa0]"> · +{s.statPoints}</span>}
+          </span>
           <span className="text-[20px]">Wayfarer</span>
           <span className="text-[18px] text-[#ffe45a]">{s.gold} G</span>
         </div>
@@ -290,7 +293,7 @@ export function Hud() {
         <div className="flex items-center gap-2 leading-none mt-[3px]">
           <span className="w-7 text-[18px] text-[#ffe08a]">SP</span>
           <div className="flex-1">
-            <Bar v={s.sp} max={100} cls="sp-fill" h={9} />
+            <Bar v={s.sp} max={s.maxSp} cls="sp-fill" h={9} />
           </div>
           <span className="text-[16px] w-[70px] text-right text-[#ffe08a]">{s.sp >= 50 ? "F READY" : ""}</span>
         </div>
@@ -362,6 +365,7 @@ export function Hud() {
         </div>
         <div>
           <span className="text-[#ffe45a]">F</span> Whirlwind {s.sp >= 50 ? "✔" : `${s.sp}/50`}
+            {s.statPoints > 0 && <span className="ml-3 text-[#9dffa0]">TAB: spend {s.statPoints} pts</span>}
         </div>
         <div className="text-[#a0f0ff]">{s.gliding ? "≈ GLIDING ≈" : "SPACE hold: glide"}</div>
       </div>}

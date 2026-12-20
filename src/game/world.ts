@@ -21,19 +21,31 @@ const L = (id: string, name: string, type: LocType, x: number, z: number, flat: 
 
 export const LOCS: Loc[] = [
   L("haven", "Haven Village", "village", -40, 250, 66),
-  L("lakeside", "Lakeside Camp", "camp", 150, -6, 20),
-  L("elderwood", "Elderwood Ruins", "beacon", -372, -62, 26),
+  L("lakeside", "Lakeside Camp", "camp", 150, -6, 24),
+  L("elderwood", "Elderwood Ruins", "beacon", -372, -62, 30),
   L("elder_tree", "The Elder Tree", "tree", -440, -175, 28),
-  L("whisper", "Whisperwood Outpost", "outpost", -250, 132, 22),
+  L("whisper", "Whisperwood Outpost", "outpost", -250, 132, 26),
   L("aerie", "Aerie Ruins", "tower", -132, -122, 26),
-  L("hollow", "Hollowdeep Gate", "cave", -228, -290, 20),
-  L("summit", "Aurelia Summit", "beacon", -30, -440, 15, 110),
-  L("mesa_crown", "Mesa Crown", "beacon", 400, 300, 17, 150),
-  L("redrock", "Redrock Outpost", "outpost", 300, 170, 22),
-  L("drowned", "Drowned Shrine", "shrine", -335, 345, 24),
+  L("hollow", "Hollowdeep Gate", "cave", -228, -290, 24),
+  L("summit", "Aurelia Summit", "beacon", -30, -440, 20, 110),
+  L("mesa_crown", "Mesa Crown", "beacon", 400, 300, 22, 150),
+  L("redrock", "Redrock Outpost", "outpost", 300, 170, 26),
+  L("drowned", "Shrine of Tides", "shrine", -335, 345, 32),
   L("grimtooth", "Grimtooth Camp", "camp", -470, 165, 20),
   L("mossfang", "Mossfang Hollow", "camp", -300, -230, 18),
   L("stonemaw", "Stonemaw Quarry", "camp", 250, 380, 20),
+  // boss shrines — each sits in its own flattened sanctuary
+  L("shrine_thorns", "Shrine of Thorns", "shrine", -305, 32, 27),
+  L("shrine_embers", "Shrine of Embers", "shrine", 335, 232, 27),
+  L("shrine_gale", "Shrine of Winds", "shrine", -318, -122, 27),
+  L("shrine_stars", "Shrine of Stars", "shrine", -72, -368, 25),
+  L("shrine_stone", "Shrine of Stone", "shrine", 322, 352, 25),
+];
+
+/** raised road causeways where routes cross rivers (decorated with bridges in props) */
+export const CAUSEWAYS: { x: number; z: number; rot: number; len: number; width: number }[] = [
+  // Whisper Brook × the western road (Elderwood highway)
+  { x: -294, z: 35, rot: 2.26, len: 32, width: 8.5 },
 ];
 
 export const ROADS: [number, number][][] = [
@@ -337,6 +349,45 @@ export class World {
             if (v > this.roads[id]) this.roads[id] = v;
           }
       }
+    }
+
+    await tick(0.46, "Spanning the rivers...");
+    // raised causeways where roads cross rivers
+    for (const cw of CAUSEWAYS) {
+      const cs = Math.cos(cw.rot),
+        sn = Math.sin(cw.rot);
+      // deck height = highest bank at both ends
+      let deck = -1e9;
+      for (const s of [-1, 1]) {
+        for (const t of [-0.32, 0.32]) {
+          const lx = s * cw.len * 0.44,
+            lz = t * cw.width;
+          const x = cw.x + lx * cs + lz * sn,
+            z = cw.z - lx * sn + lz * cs;
+          deck = Math.max(deck, this.heightAt(x, z));
+        }
+      }
+      deck += 0.55;
+      const R = cw.len / 2 + 10;
+      const i0 = Math.max(0, Math.floor((cw.x - R + half) / cell)),
+        i1 = Math.min(cells, Math.ceil((cw.x + R + half) / cell));
+      const j0 = Math.max(0, Math.floor((cw.z - R + half) / cell)),
+        j1 = Math.min(cells, Math.ceil((cw.z + R + half) / cell));
+      for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+          const x = i * cell - half,
+            z = j * cell - half;
+          const dx = x - cw.x,
+            dz = z - cw.z;
+          const lx = dx * cs - dz * sn,
+            lz = dx * sn + dz * cs;
+          const along = smoothstep(cw.len / 2 + 8, cw.len / 2 - 3, Math.abs(lx));
+          const across = 1 - smoothstep(cw.width * 0.5 - 1, cw.width * 0.5 + 7, Math.abs(lz));
+          const wgt = along * across;
+          if (wgt <= 0) continue;
+          const id = this.idx(i, j);
+          this.heights[id] = lerp(this.heights[id], deck, wgt * 0.95);
+        }
     }
 
     // edge lip

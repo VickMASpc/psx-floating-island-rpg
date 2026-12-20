@@ -10,6 +10,12 @@ export interface ItemDef {
   sp?: number;
   atk?: number;
   def?: number;
+  /** flat max-HP bonus while equipped */
+  hp?: number;
+  /** crit chance bonus (0.05 = +5%) while equipped */
+  crit?: number;
+  /** move/attack speed multiplier bonus while equipped */
+  spd?: number;
   price: number;
 }
 export const ITEMS: Record<string, ItemDef> = {
@@ -20,11 +26,13 @@ export const ITEMS: Record<string, ItemDef> = {
   sword_trav: { id: "sword_trav", name: "Traveler's Blade", desc: "Plain, reliable, a little rusty. ATK 8", kind: "weapon", atk: 8, price: 0 },
   sword_iron: { id: "sword_iron", name: "Iron Sword", desc: "Forged in Haven. ATK 16", kind: "weapon", atk: 16, price: 250 },
   sword_steel: { id: "sword_steel", name: "Steel Brand", desc: "Folded steel with a mesa-red edge. ATK 26", kind: "weapon", atk: 26, price: 0 },
-  sword_aurel: { id: "sword_aurel", name: "Aurelian Blade", desc: "Hums with sky-song. ATK 38", kind: "weapon", atk: 38, price: 0 },
-  sword_warden: { id: "sword_warden", name: "Warden's Edge", desc: "A shard of the Hollow King. ATK 48", kind: "weapon", atk: 48, price: 0 },
-  vest: { id: "vest", name: "Leather Vest", desc: "Supple and quiet. DEF +4", kind: "armor", def: 4, price: 150 },
-  chain: { id: "chain", name: "Chain Hauberk", desc: "Heavy rings. DEF +9", kind: "armor", def: 9, price: 420 },
-  sunplate: { id: "sunplate", name: "Sunplate Armor", desc: "Warm to the touch. DEF +15", kind: "armor", def: 15, price: 0 },
+  sword_gale: { id: "sword_gale", name: "Gale Fang", desc: "Light as a whisper. ATK 30, +12% crit, +5% speed", kind: "weapon", atk: 30, crit: 0.12, spd: 0.05, price: 900 },
+  sword_aurel: { id: "sword_aurel", name: "Aurelian Blade", desc: "Hums with sky-song. ATK 38, +8% crit", kind: "weapon", atk: 38, crit: 0.08, price: 0 },
+  sword_warden: { id: "sword_warden", name: "Warden's Edge", desc: "A shard of the Hollow King. ATK 48, +10% crit, +4% speed", kind: "weapon", atk: 48, crit: 0.1, spd: 0.04, price: 0 },
+  vest: { id: "vest", name: "Leather Vest", desc: "Supple and quiet. DEF +4, +2% speed", kind: "armor", def: 4, spd: 0.02, price: 150 },
+  chain: { id: "chain", name: "Chain Hauberk", desc: "Heavy rings. DEF +9, +15 HP", kind: "armor", def: 9, hp: 15, price: 420 },
+  armor_moon: { id: "armor_moon", name: "Moonweave Coat", desc: "Woven from night air. DEF +11, +5% crit, +6% speed", kind: "armor", def: 11, crit: 0.05, spd: 0.06, price: 1100 },
+  sunplate: { id: "sunplate", name: "Sunplate Armor", desc: "Warm to the touch. DEF +15, +40 HP", kind: "armor", def: 15, hp: 40, price: 0 },
   skyshard: { id: "skyshard", name: "Sky Shard", desc: "A sliver of fallen sky that glows faintly.", kind: "quest", price: 0 },
   glowcap: { id: "glowcap", name: "Glowcap", desc: "A softly luminous mushroom.", kind: "quest", price: 0 },
   gel: { id: "gel", name: "Slime Gel", desc: "Sticky. Sells for a few coins.", kind: "junk", price: 6 },
@@ -33,6 +41,37 @@ export const ITEMS: Record<string, ItemDef> = {
   bone: { id: "bone", name: "Old Bone", desc: "Brittle and cold.", kind: "junk", price: 8 },
   core: { id: "core", name: "Stone Core", desc: "Heavy and warm. Valuable to masons.", kind: "junk", price: 28 },
   crystal: { id: "crystal", name: "Cave Crystal", desc: "Cold light in a shard.", kind: "junk", price: 34 },
+};
+
+// ---------------------------------------------------------------- blessings (permanent rewards from the boss shrines)
+export interface BlessingDef {
+  id: string;
+  name: string;
+  desc: string;
+}
+export const BLESSINGS: Record<string, BlessingDef> = {
+  b_thorns: { id: "b_thorns", name: "Blessing of the Grove", desc: "The old roots hold you up. +45 Max HP" },
+  b_ember: { id: "b_ember", name: "Blessing of Embers", desc: "Fire remembers every forge. +12% Attack" },
+  b_gale: { id: "b_gale", name: "Blessing of the Gale", desc: "The wind walks with you. +30 Stamina, +6% speed" },
+  b_stars: { id: "b_stars", name: "Blessing of the Stars", desc: "Fate leans your blade. +12% crit rate, +25% crit power" },
+  b_stone: { id: "b_stone", name: "Blessing of Stone", desc: "The mountain's patience. +15% Defense, +25 HP" },
+  b_tide: { id: "b_tide", name: "Blessing of the Tide", desc: "Deep water, deep spirit. +40 Max SP, +50% SP gain" },
+};
+export const BLESSING_BY_GUARDIAN: Record<string, string> = {
+  guardian_thorns: "b_thorns",
+  guardian_ember: "b_ember",
+  guardian_gale: "b_gale",
+  guardian_stars: "b_stars",
+  guardian_stone: "b_stone",
+  guardian_tide: "b_tide",
+};
+export const GUARDIAN_OF_SHRINE: Record<string, string> = {
+  shrine_thorns: "guardian_thorns",
+  shrine_embers: "guardian_ember",
+  shrine_gale: "guardian_gale",
+  shrine_stars: "guardian_stars",
+  shrine_stone: "guardian_stone",
+  shrine_tides: "guardian_tide",
 };
 
 // ---------------------------------------------------------------- enemies
@@ -58,6 +97,8 @@ export interface EnemyDef {
   elite?: boolean;
   boss?: boolean;
   flying?: boolean;
+  /** shrine guardian: drops a blessing when defeated */
+  guardian?: boolean;
 }
 export const ENEMIES: Record<string, EnemyDef> = {
   slime: { id: "slime", name: "Green Slime", family: "slime", model: "slime", ai: "slime", hp: 26, dmg: 7, speed: 3.2, aggro: 14, radius: 0.8, xp: 10, gold: [1, 4], range: 1.9, windup: 0.3, cooldown: 1.3, scale: 1, colors: [0x58d058, 0x2a8a3a], drops: [["gel", 0.5], ["potion", 0.05]] },
@@ -73,6 +114,13 @@ export const ENEMIES: Record<string, EnemyDef> = {
   mossback: { id: "mossback", name: "Mossback Treant", family: "elite", model: "golem", ai: "golem", hp: 760, dmg: 38, speed: 3.0, aggro: 30, radius: 2.4, xp: 400, gold: [100, 160], range: 4.6, windup: 0.9, cooldown: 2.0, scale: 2.6, colors: [0x5a7a3a, 0x4a3a28, 0xb0ff60], elite: true, drops: [["hipotion", 1]] },
   ember: { id: "ember", name: "Ember Brute", family: "elite", model: "golem", ai: "golem", hp: 840, dmg: 46, speed: 3.2, aggro: 30, radius: 2.4, xp: 430, gold: [110, 170], range: 4.6, windup: 0.9, cooldown: 2.0, scale: 2.7, colors: [0x7a3a2a, 0x3a2a28, 0xff6a20], elite: true, drops: [["hipotion", 1]] },
   warden: { id: "warden", name: "The Hollow Warden", family: "boss", model: "warden", ai: "boss", hp: 2600, dmg: 48, speed: 4.2, aggro: 60, radius: 3.4, xp: 1500, gold: [400, 400], range: 6.0, windup: 0.9, cooldown: 2.0, scale: 3.4, colors: [0x4a4468, 0x2a2640, 0xd070ff], boss: true, drops: [["sword_warden", 1]] },
+  // shrine guardians — bosses of the six altars, each granting a permanent blessing
+  guardian_thorns: { id: "guardian_thorns", name: "Verdant Warden", family: "guardian", model: "golem", ai: "boss", hp: 1250, dmg: 27, speed: 3.4, aggro: 46, radius: 2.6, xp: 550, gold: [140, 200], range: 4.4, windup: 0.85, cooldown: 1.8, scale: 2.15, colors: [0x3a7a4a, 0x2a4a28, 0x90ff70], boss: true, guardian: true, drops: [["hipotion", 1]] },
+  guardian_gale: { id: "guardian_gale", name: "Gale Warden", family: "guardian", model: "golem", ai: "boss", hp: 1400, dmg: 29, speed: 4.4, aggro: 46, radius: 2.5, xp: 620, gold: [150, 210], range: 4.4, windup: 0.8, cooldown: 1.7, scale: 2.1, colors: [0x4a7a9a, 0x2a4a6a, 0x90e0ff], boss: true, guardian: true, drops: [["elixir", 2]] },
+  guardian_ember: { id: "guardian_ember", name: "Ember Warden", family: "guardian", model: "golem", ai: "boss", hp: 1550, dmg: 32, speed: 3.6, aggro: 46, radius: 2.7, xp: 700, gold: [170, 230], range: 4.6, windup: 0.85, cooldown: 1.8, scale: 2.25, colors: [0x8a3a2a, 0x4a2018, 0xff7a30], boss: true, guardian: true, drops: [["hipotion", 2]] },
+  guardian_tide: { id: "guardian_tide", name: "Tide Warden", family: "guardian", model: "golem", ai: "boss", hp: 1700, dmg: 34, speed: 3.8, aggro: 46, radius: 2.7, xp: 780, gold: [190, 250], range: 4.6, windup: 0.85, cooldown: 1.8, scale: 2.3, colors: [0x2a7a7a, 0x1a4a5a, 0x60ffd8], boss: true, guardian: true, drops: [["elixir", 2], ["hipotion", 1]] },
+  guardian_stone: { id: "guardian_stone", name: "Stone Warden", family: "guardian", model: "golem", ai: "boss", hp: 1950, dmg: 37, speed: 3.2, aggro: 46, radius: 2.9, xp: 880, gold: [210, 280], range: 4.8, windup: 0.95, cooldown: 2.0, scale: 2.5, colors: [0x8a8a94, 0x5a5a66, 0xffd870], boss: true, guardian: true, drops: [["sunplate", 1]] },
+  guardian_stars: { id: "guardian_stars", name: "Star Warden", family: "guardian", model: "golem", ai: "boss", hp: 2250, dmg: 41, speed: 4.0, aggro: 46, radius: 2.9, xp: 1000, gold: [240, 320], range: 5.0, windup: 0.9, cooldown: 1.9, scale: 2.55, colors: [0x5a5aa8, 0x2a2a66, 0xb0c0ff], boss: true, guardian: true, drops: [["sword_gale", 1]] },
 };
 
 export interface SpawnRule {
@@ -202,7 +250,7 @@ export function talk(id: string, c: Ctx) {
           "Each season we sink lower. The clouds beneath us grow thick, and the rim cracks and sheds its stone.",
           "Three Wind Beacons once kept the currents flowing: one atop Aurelia Summit in the north, one in the Elderwood Ruins to the west, and one on the Mesa Crown in the east.",
           "Light them, and the island may breathe again. Then we must wake the Aether Heart, deep in Hollowdeep.",
-          "Take these. And remember: hold SPACE in the air to glide, and seek the pillars of rising wind at the rim. There is more sky out there than you can guess.",
+          "Take these. And remember: leap from the high places and spread your cloak to the wind — and seek the rising pillars of air at the rim. There is more sky out there than you can guess.",
         ], () => {
           c.set("met_mirel");
           c.give("potion", 3);
@@ -254,7 +302,7 @@ export function talk(id: string, c: Ctx) {
       const s = c.q("sq_wolf");
       if (s === "new") {
         S(nm, ["Quiet, quiet. See the tracks? Gale wolves. They run the plains in packs and they've taken half my flock.", "Six of them gone and I'll sleep better. Interested?"], undefined, [
-          { label: "I'll handle it.", run: () => S(nm, ["Good. Dodge their lunge — roll with the right mouse button or K — and they're easy meat."], () => c.start("sq_wolf")) },
+          { label: "I'll handle it.", run: () => S(nm, ["Good. Let them lunge, roll aside, and strike while they gather themselves. They're easy meat."], () => c.start("sq_wolf")) },
           { label: "Not now.", run: () => undefined },
         ]);
       } else if (s === "active") S(nm, [`${Math.min(6, c.prog("sq_wolf"))}/6 wolves. Keep at it.`]);
@@ -264,7 +312,7 @@ export function talk(id: string, c: Ctx) {
     }
     case "kiri": {
       S("Kiri", [
-        "Hi! Did you know if you jump off a cliff and hold SPACE, you float? I did it from the windmill once. Mama was SO mad.",
+        "Hi! Did you know if you jump off a cliff and hold your arms out, you float? I did it from the windmill once. Mama was SO mad.",
         "At the edge of the island there are columns of wind you can ride up. I saw a shiny thing on a floating rock, but I can't reach it.",
       ]);
       return;
@@ -289,7 +337,7 @@ export function talk(id: string, c: Ctx) {
         S(nm, [
           "Marvelous, a visitor! These are the Aerie Ruins — an old observatory. We charted the sky from here.",
           "Pieces of the old sky keep falling to rest on the floating isles beyond the rim. Sky Shards. Seven of them, glittering.",
-          "To reach them you must glide. Climb Aurelia, jump, hold SPACE. And at the rim there are updrafts — columns of wind. Fly into one and the sky will lift you.",
+          "To reach them you must fly. Climb Aurelia, leap, and let the wind hold you. At the rim there are updrafts — great columns of air. Fly into one and the sky will lift you.",
         ], undefined, [
           { label: "I'll bring them.", run: () => S(nm, ["Splendid! Shards chime when close. A mountain is the best launch point for the north isle."], () => c.start("sq_shards")) },
           { label: "Later.", run: () => undefined },
@@ -325,7 +373,7 @@ export function talk(id: string, c: Ctx) {
       const s = c.q("sq_golem");
       if (s === "new") {
         S(nm, ["Redrock Outpost. We dig, golems smash. Four of 'em broke through the quarry wall this week.", "Smash four, and I'll hand over a Steel Brand I've been saving."], undefined, [
-          { label: "Deal.", run: () => S(nm, ["Hit the legs of the big ones, they stagger. Watch for the ground slam."], () => c.start("sq_golem")) },
+          { label: "Deal.", run: () => S(nm, ["Strike the legs of the big ones — they stagger. And watch for the ground slam."], () => c.start("sq_golem")) },
           { label: "Not today.", run: () => undefined },
         ]);
       } else if (s === "active") S(nm, [`${Math.min(4, c.prog("sq_golem"))}/4 golems cracked. They hang around the mesa and the quarry.`]);

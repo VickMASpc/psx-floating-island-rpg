@@ -97,7 +97,7 @@ export class Enemy {
         this.rig = buildBat(def.colors[0], def.colors[1]);
         break;
       case "golem":
-        this.rig = buildGolem(def.colors, def.scale);
+        this.rig = buildGolem(def.colors, def.scale, def.boss);
         break;
       case "warden":
         this.rig = buildGolem(def.colors, def.scale, true);

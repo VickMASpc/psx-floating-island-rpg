@@ -87,7 +87,7 @@ function FullMap() {
 }
 
 const TABS: { id: "status" | "items" | "quests" | "map" | "options"; label: string }[] = [
-  { id: "status", label: "STATUS" },
+  { id: "status", label: "CHARACTER" },
   { id: "items", label: "ITEMS" },
   { id: "quests", label: "QUESTS" },
   { id: "map", label: "MAP" },
@@ -118,23 +118,77 @@ export function Menu() {
 
         <div className="flex-1 overflow-hidden">
           {s.tab === "status" && (
-            <div className="grid grid-cols-2 gap-6 h-full">
-              <div className="text-[24px] leading-[1.25]">
-                <div className="font-px text-[14px] text-[#ffe45a] mb-3">WAYFARER · LV {s.level}</div>
+            <div className="grid grid-cols-[1.02fr_1.12fr_0.96fr] gap-5 h-full">
+              {/* attributes & vitals */}
+              <div className="text-[23px] leading-[1.22] overflow-y-auto pr-1">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="font-px text-[13px] text-[#ffe45a]">WAYFARER · LV {s.level}</div>
+                  {s.statPoints > 0 && (
+                    <div className="font-px text-[10px] bg-[#9dffa0] text-[#10104a] px-2 py-1 animate-pulse" style={{ textShadow: "none" }}>
+                      {s.statPoints} PTS TO SPEND
+                    </div>
+                  )}
+                </div>
+                <div className="psx-win-dark p-2 mb-3">
+                  <div className="font-px text-[10px] text-[#aab4ee] mb-1">ATTRIBUTES</div>
+                  {([
+                    ["STR", "str", "attack · crit power"],
+                    ["VIT", "vit", "max HP · defense"],
+                    ["AGI", "agi", "crit rate · speed"],
+                    ["SPI", "spi", "max SP · SP gain"],
+                  ] as const).map(([k, key, desc]) => (
+                    <div key={k} className="flex items-center gap-2 border-b border-[#2a3590] py-[3px]">
+                      <span className="w-[52px] text-[#ffe45a]">{k}</span>
+                      <span className="w-8 text-right">{s[key]}</span>
+                      <button
+                        onClick={() => g.allocateStat(key)}
+                        disabled={s.statPoints <= 0}
+                        className={`w-8 h-7 font-px text-[11px] border-2 ${s.statPoints > 0 ? "border-[#9dffa0] text-[#9dffa0] hover:bg-[#9dffa0] hover:text-[#10104a]" : "border-[#2a3590] text-[#4a5590]"}`}
+                        style={{ textShadow: "none" }}
+                      >
+                        +
+                      </button>
+                      <span className="text-[15px] text-[#8a98ee] leading-tight">{desc}</span>
+                    </div>
+                  ))}
+                </div>
                 <Row k="HP" v={`${s.hp} / ${s.maxHp}`} />
-                <Row k="Stamina" v={`${s.maxStamina}`} />
+                <Row k="Stamina" v={`${Math.round(s.stamina)} / ${s.maxStamina}`} />
+                <Row k="Spirit" v={`${s.sp} / ${s.maxSp}`} />
                 <Row k="EXP" v={`${s.xp} / ${s.xpNext}`} />
+                <Row k="Gold" v={`${s.gold} G`} />
+              </div>
+              {/* combat, gear, blessings, journey */}
+              <div className="text-[22px] leading-[1.2] overflow-y-auto pr-1">
+                <div className="font-px text-[11px] text-[#ffe45a] mb-1">COMBAT</div>
                 <Row k="Attack" v={`${s.atk}`} />
                 <Row k="Defense" v={`${s.def}`} />
-                <Row k="Weapon" v={s.weapon} />
+                <Row k="Crit rate" v={`${Math.round(s.crit * 100)}%`} />
+                <Row k="Crit power" v={`${Math.round(s.critDmg * 100)}%`} />
+                <Row k="Move speed" v={`×${s.spdMul.toFixed(2)}`} />
+                <div className="font-px text-[11px] text-[#ffe45a] mt-3 mb-1">EQUIPMENT</div>
+                <Row k="Weapon" v={s.weapon || "None"} />
                 <Row k="Armor" v={s.armor} />
+                <div className="font-px text-[11px] text-[#ffe45a] mt-3 mb-1">BLESSINGS</div>
+                {s.blessings.length === 0 ? (
+                  <div className="text-[17px] text-[#8a98ee] leading-tight">None yet. Six shrines across the island guard them — pray at their altars and defeat the guardians.</div>
+                ) : (
+                  s.blessings.map((b) => (
+                    <div key={b.id} className="mb-1">
+                      <div className="text-[#9dffa0]">{b.name}</div>
+                      <div className="text-[15px] text-[#aab4ee] leading-tight">{b.desc}</div>
+                    </div>
+                  ))
+                )}
+                <div className="font-px text-[11px] text-[#ffe45a] mt-3 mb-1">JOURNEY</div>
                 <Row k="Beacons lit" v={`${s.beacons} / 3`} />
                 <Row k="Sky Shards" v={`${s.shards} / 7`} />
                 <Row k="Foes defeated" v={`${s.kills}`} />
                 <Row k="Play time" v={fmtPlay(s.playTime)} />
               </div>
-              <div className="text-[21px] leading-[1.2] text-[#d8e0ff]">
-                <div className="font-px text-[14px] text-[#ffe45a] mb-3">CONTROLS</div>
+              {/* controls */}
+              <div className="text-[20px] leading-[1.18] text-[#d8e0ff] overflow-y-auto">
+                <div className="font-px text-[11px] text-[#ffe45a] mb-2">CONTROLS</div>
                 {[
                   ["W A S D", "Move"],
                   ["Mouse / Arrows", "Look"],
@@ -153,7 +207,7 @@ export function Menu() {
                     <span>{b}</span>
                   </div>
                 ))}
-                <div className="mt-3 text-[18px] text-[#9aa8ee]">Ride the wind columns at the island's rim while gliding to reach the floating isles.</div>
+                <div className="mt-3 text-[17px] text-[#9aa8ee] leading-tight">Sleep in a bed to pass the night. Rest at shrines to heal and save. The wind columns at the rim lift you toward the floating isles.</div>
               </div>
             </div>
           )}
@@ -269,7 +323,7 @@ export function Menu() {
                 </div>
               </div>
               <Toggle label="Invert camera Y" v={s.settings.invertY} on={(v) => g.setSetting("invertY", v)} />
-              <Toggle label="Tutorial hints" v={s.settings.hints} on={(v) => g.setSetting("hints", v)} />
+              <Toggle label="Guide hints" v={s.settings.hints} on={(v) => g.setSetting("hints", v)} />
               <div className="flex gap-3 mt-5">
                 <button onClick={() => { g.save(); g.toast("Game saved", "info"); }} className="font-px text-[11px] bg-[#9dffa0] text-[#10104a] px-4 py-2 hover:bg-white" style={{ textShadow: "none" }}>
                   SAVE GAME

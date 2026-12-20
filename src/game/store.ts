@@ -21,6 +21,11 @@ export interface ItemView {
   kind: string;
   equipped: boolean;
 }
+export interface BlessingView {
+  id: string;
+  name: string;
+  desc: string;
+}
 export interface Toast {
   id: number;
   text: string;
@@ -51,11 +56,21 @@ export interface HUD {
   hp: number;
   maxHp: number;
   sp: number;
+  maxSp: number;
   stamina: number;
   maxStamina: number;
   level: number;
   xp: number;
   xpNext: number;
+  str: number;
+  vit: number;
+  agi: number;
+  spi: number;
+  statPoints: number;
+  crit: number;
+  critDmg: number;
+  spdMul: number;
+  blessings: BlessingView[];
   gold: number;
   hour: number;
   area: string;
@@ -95,11 +110,21 @@ const initial: HUD = {
   hp: 100,
   maxHp: 100,
   sp: 0,
+  maxSp: 100,
   stamina: 100,
   maxStamina: 100,
   level: 1,
   xp: 0,
   xpNext: 28,
+  str: 6,
+  vit: 6,
+  agi: 6,
+  spi: 5,
+  statPoints: 0,
+  crit: 0.05,
+  critDmg: 1.5,
+  spdMul: 1,
+  blessings: [],
   gold: 0,
   hour: 9,
   area: "",
